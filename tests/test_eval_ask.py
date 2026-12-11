@@ -81,3 +81,24 @@ def test_every_question_is_well_formed():
         for turn in q.get("history", []):
             assert set(turn) == {"question", "answer"}, q["id"]
         assert all(isinstance(w, str) and w for w in q.get("avoid", [])), q["id"]
+
+
+def test_an_answer_that_switches_script_halfway_is_wrong():
+    # A real answer (2026-12-12): Traditional for three points, then
+    # Simplified; counting the whole answer called it Traditional.
+    answer = (
+        "將聊天機器人升級為具有記憶系統、工具 API 的代理。\n"
+        "優化 140+ REST API，通過連接池和緩存，將響應時間降低了 27.7%。\n"
+        "引入 pytest 单元测试，将测试覆盖率提升至 67%。"
+    )
+    assert run.script(answer) == "hant"
+    assert run.script_ok(answer, "hant") is False
+    assert run.script_ok(answer.rsplit("\n", 1)[0], "hant") is True
+
+
+def test_a_chinese_question_without_a_script_is_held_to_its_own():
+    q = {"kind": "refuse", "lang": "zh", "question": "他在 MaiAgent 負責什麼？"}
+    assert run.expected_script(q) == "hant"
+    assert run.score(q, "他负责生成式 AI 团队。", {})["script_ok"] is False
+    # Reads the same in both scripts: Traditional, as the chat's rules say.
+    assert run.expected_script({"lang": "zh", "question": "hi你好"}) == "hant"

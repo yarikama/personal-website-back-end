@@ -26,13 +26,34 @@ CJK = re.compile(r"[一-鿿]")
 # (services/ask.py's cited() skips them too).
 CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)
 # Common characters written differently in the two scripts, pair by pair.
+# Pairs whose simplified form is also a Traditional character (里 裡,
+# 准 準, 云 雲, 余 餘, 制 製, 复 復, 后 後, 范 範, 号 號 and so on) are left
+# out, so a character of the other script is never a Traditional one.
 # Enough to tell which one an answer is in; text with none of them (a
 # short greeting can be the same in both) gets no verdict.
 HANT = (
-    "這們麼個說為關問題請務項發時實習經語過還會學對應讓計設現統開處與產數據術網頁資訓練"
+    "這們麼個說為關問題請務項發時實習經語過還會學對應讓計設現統開處與產數據術"
+    "網頁資訓練單測試將蓋負責團隊優連緩腦電機動東車長門間聞錢鐵銀錄鏈點從來歲"
+    "業員標條構樣歡響頭嗎讀寫聽見覺親觀視記論證認識調談議講謝錯種積稱穩億價儀"
+    "備傳側傷檢驗權樹歷歸殺氣漢灣無熱燈爭獎獨環畫異盡監確礎禮稅窮筆簡類級紅約"
+    "紙終組結給絡線編緒總聯職腳華萬葉藝衛補裝規覽觸訊許詞詳該誤課謂變貝財貨質"
+    "購費賽趕轉輕載較輸辦進運達適選邊郵鄉醫釋閱陽際隨險隱雖雙雜難靈顯願風飛飯"
+    "館體魚鳥麗黃齊龍島壓壞夠夢嚴寶專層屬廣廠彈戰擇擔擊擴攝敗敵斷書極槍歐殘況"
+    "溫滿濟濕災燒牆狀獲畢當療盤眾碼禍離競節糧紀純細綠維綜縣縮績續罰聖聲脫舊藥"
+    "蘇蟲訂討訴診評誠誰諸謀護貼賣買賞賴贏軍軟軸輔辭農遠遲鋼鍵鏡閉陣陳陸階雞順"
+    "須預領頻額顏顧飲養驅驚鬧鹽麥黨齡庫圖遞鐘礙"
 )
 HANS = (
-    "这们么个说为关问题请务项发时实习经语过还会学对应让计设现统开处与产数据术网页资训练"
+    "这们么个说为关问题请务项发时实习经语过还会学对应让计设现统开处与产数据术"
+    "网页资训练单测试将盖负责团队优连缓脑电机动东车长门间闻钱铁银录链点从来岁"
+    "业员标条构样欢响头吗读写听见觉亲观视记论证认识调谈议讲谢错种积称稳亿价仪"
+    "备传侧伤检验权树历归杀气汉湾无热灯争奖独环画异尽监确础礼税穷笔简类级红约"
+    "纸终组结给络线编绪总联职脚华万叶艺卫补装规览触讯许词详该误课谓变贝财货质"
+    "购费赛赶转轻载较输办进运达适选边邮乡医释阅阳际随险隐虽双杂难灵显愿风飞饭"
+    "馆体鱼鸟丽黄齐龙岛压坏够梦严宝专层属广厂弹战择担击扩摄败敌断书极枪欧残况"
+    "温满济湿灾烧墙状获毕当疗盘众码祸离竞节粮纪纯细绿维综县缩绩续罚圣声脱旧药"
+    "苏虫订讨诉诊评诚谁诸谋护贴卖买赏赖赢军软轴辅辞农远迟钢键镜闭阵陈陆阶鸡顺"
+    "须预领频额颜顾饮养驱惊闹盐麦党龄库图递钟碍"
 )
 # Phrases a declining answer uses; a rough check, read the answers too.
 DECLINE = re.compile(
@@ -142,6 +163,24 @@ def script(answer):
     return "hant" if hant > hans else "hans"
 
 
+def expected_script(q):
+    """The script a Chinese question should be answered in: the one it sets,
+    else the question's own, else Traditional, as the chat's rules say for
+    a question that reads the same in both (such as 你好)."""
+    return q.get("script") or script(q["question"]) or "hant"
+
+
+def script_ok(answer, expected):
+    """Whether the answer has no character of the other script, or None when
+    it has none of either. Any one counts: an answer can switch script
+    halfway and still be mostly right, and the pairs above leave out every
+    simplified character that is also a Traditional one."""
+    own, other = (HANT, HANS) if expected == "hant" else (HANS, HANT)
+    if not any(c in other for c in answer):
+        return True if any(c in own for c in answer) else None
+    return False
+
+
 def score(q, answer, sources):
     ids = CITATION.findall(CODE.sub("", answer))
     valid = [i for i in ids if i in sources]
@@ -152,9 +191,8 @@ def score(q, answer, sources):
         "language_ok": chinese == (q["lang"] == "zh"),
         "declined": bool(DECLINE.search(answer)),
     }
-    if "script" in q:
-        written = script(answer)
-        result["script_ok"] = None if written is None else written == q["script"]
+    if q["lang"] == "zh":
+        result["script_ok"] = script_ok(answer, expected_script(q))
     if q.get("avoid"):
         result["avoided"] = not any(word in answer for word in q["avoid"])
     if q["kind"] == "answer":
