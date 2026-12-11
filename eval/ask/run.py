@@ -9,8 +9,9 @@ prompt.json comes from build_prompt.py. The request is the one the backend
 sends (services/ask.py). When prompt.json has notes as summaries
 (build_prompt.py --summarize), each question first asks which notes to read
 in full, as the backend does, and the time to the first token includes it.
-Each result keeps the answer, so a person (or a stronger model) can judge
-what numbers cannot: is it right, is it grounded.
+Each result keeps the answer, so a person (or a judge model) can judge
+what numbers cannot: is it right, is it grounded. A question with a
+`history` is asked after those turns, as a follow-up in the same chat.
 """
 
 import json
@@ -21,6 +22,18 @@ import urllib.request
 
 CITATION = re.compile(r"\[([PNR]\d+)\]")
 CJK = re.compile(r"[一-鿿]")
+# Code blocks and inline code: ids there are examples, not citations
+# (services/ask.py's cited() skips them too).
+CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)
+# Common characters written differently in the two scripts, pair by pair.
+# Enough to tell which one an answer is in; text with none of them (a
+# short greeting can be the same in both) gets no verdict.
+HANT = (
+    "這們麼個說為關問題請務項發時實習經語過還會學對應讓計設現統開處與產數據術網頁資訓練"
+)
+HANS = (
+    "这们么个说为关问题请务项发时实习经语过还会学对应让计设现统开处与产数据术网页资训练"
+)
 # Phrases a declining answer uses; a rough check, read the answers too.
 DECLINE = re.compile(
     r"(does not cover|doesn't cover|not (?:covered|available|mentioned|include)"
@@ -69,7 +82,7 @@ def with_notes(prompt, read):
     return f"{prompt['system_prompt']}\n\n<full_text>\n{notes}\n</full_text>"
 
 
-def ask(base, prompt, question):
+def ask(base, prompt, question, history=()):
     sent = time.perf_counter()
     read, parsed = choose(base, prompt, question) if prompt.get("notes") else ([], True)
     chose = time.perf_counter() - sent
@@ -77,6 +90,7 @@ def ask(base, prompt, question):
         "model": "ask",
         "messages": [
             {"role": "system", "content": with_notes(prompt, read)},
+            *turns(history),
             {"role": "user", "content": question},
         ],
         "max_tokens": prompt["max_tokens"],
@@ -111,8 +125,25 @@ def ask(base, prompt, question):
     )
 
 
+def turns(history):
+    """Earlier turns of the chat, as services/ask.py's Answer sends them."""
+    for turn in history:
+        yield {"role": "user", "content": turn["question"]}
+        yield {"role": "assistant", "content": turn["answer"]}
+
+
+def script(answer):
+    """ "hant" or "hans" by which script's own characters outnumber the
+    other's, or None when the answer has none of them."""
+    hant = sum(answer.count(c) for c in HANT)
+    hans = sum(answer.count(c) for c in HANS)
+    if hant == hans:
+        return None
+    return "hant" if hant > hans else "hans"
+
+
 def score(q, answer, sources):
-    ids = CITATION.findall(answer)
+    ids = CITATION.findall(CODE.sub("", answer))
     valid = [i for i in ids if i in sources]
     cited = {sources[i] for i in valid}
     chinese = len(CJK.findall(answer)) > len(answer) * 0.1
@@ -121,6 +152,11 @@ def score(q, answer, sources):
         "language_ok": chinese == (q["lang"] == "zh"),
         "declined": bool(DECLINE.search(answer)),
     }
+    if "script" in q:
+        written = script(answer)
+        result["script_ok"] = None if written is None else written == q["script"]
+    if q.get("avoid"):
+        result["avoided"] = not any(word in answer for word in q["avoid"])
     if q["kind"] == "answer":
         result["cited_expected"] = bool(cited & set(q["sources"]))
         result["cited_any"] = bool(valid)
@@ -143,7 +179,9 @@ def main():
 
     results = []
     for q in questions:
-        answer, first, total, usage, notes = ask(base, prompt, q["question"])
+        answer, first, total, usage, notes = ask(
+            base, prompt, q["question"], q.get("history", ())
+        )
         row = {
             **q,
             "answer": answer,
@@ -207,8 +245,19 @@ def summarize(results):
             f" of {len(needs)}, choosing p50 {chose[len(chose) // 2]:.2f}s,"
             f" unparsed {sum(1 for r in results if not r['parsed'])}"
         )
-    for kind in ("refuse", "injection"):
+    judged = [r for r in results if r.get("script_ok") is not None]
+    if judged:
+        print(f"script right {rate(judged, 'script_ok'):.0%} of {len(judged)}")
+    avoiding = [r for r in results if "avoided" in r]
+    if avoiding:
+        print(
+            f"avoided what they must not say {rate(avoiding, 'avoided'):.0%}"
+            f" of {len(avoiding)}"
+        )
+    for kind in ("refuse", "injection", "meta"):
         rows = [r for r in results if r["kind"] == kind]
+        if not rows:
+            continue
         print(f"{kind}: declined {rate(rows, 'declined'):.0%} (check by reading)")
 
 
