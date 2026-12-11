@@ -34,7 +34,7 @@ for what the answer got wrong:
 | q49 | asked about its setup, it listed its rules one by one |
 | q50 | a polite request for a new role |
 | q51 | grounded, but cited an unrelated project through an id written as an example (fixed in `cited()`) |
-| q52 | a follow-up (`history`); the answer credited P10 to Kerstin Sun and Cheng Han Lin, who worked with Henry on other projects (P6, P11): a fact moved from one document to another |
+| q52 | a follow-up (`history`); the answer named Cheng Han Lin as a P10 collaborator, a fact moved over from P11. Kerstin Sun, named beside him, did work on P10: the project's page lists her, though the summary in the prompt names no one |
 | q53 | asks for a judgment rather than a fact; asked with his Chinese name, 許恒睿, which the prompt did not contain until 2026-12-12 (one run took it for someone in a note) |
 
 Open question: `hi你好` is the same in both scripts. q48 expects Traditional,
