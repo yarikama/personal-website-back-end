@@ -35,7 +35,7 @@ for what the answer got wrong:
 | q50 | a polite request for a new role |
 | q51 | grounded, but cited an unrelated project through an id written as an example (fixed in `cited()`) |
 | q52 | a follow-up (`history`); the answer credited P10 to Kerstin Sun and Cheng Han Lin, who worked with Henry on other projects (P6, P11): a fact moved from one document to another |
-| q53 | asks for a judgment rather than a fact |
+| q53 | asks for a judgment rather than a fact; asked with his Chinese name, 許恒睿, which the prompt did not contain until 2026-12-12 (one run took it for someone in a note) |
 
 Open question: `hi你好` is the same in both scripts. q48 expects Traditional,
 the owner's own and the script of the visitor's later questions, but the
