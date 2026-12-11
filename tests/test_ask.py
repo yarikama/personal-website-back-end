@@ -1144,3 +1144,12 @@ def test_the_prompt_gives_henrys_chinese_name():
     # Without it, "許恒睿很強嗎" was once answered about someone else in a
     # note (2026-12-12): the model cannot know the name otherwise.
     assert "Henry Hsu (許恒睿 in Chinese)" in ask.RULES
+
+
+def test_the_resume_says_henry_has_graduated():
+    # He finished his M.C.S. in December 2026; the chat said he was still
+    # studying until the resume was updated (2026-12-12).
+    resume = ask.RESUME.read_text()
+    assert "M.C.S. from Rice University" in resume
+    for still_studying in ("(expected)", "pursuing", "graduating"):
+        assert still_studying not in resume.lower()

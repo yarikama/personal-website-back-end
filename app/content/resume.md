@@ -1,7 +1,8 @@
 <!--
 Henry's resume as plain text, for the "ask about my work" chat. Converted by
 hand from the general modules in the resume_latex repo (content/resume/,
-commit a406414, 2026-09-18). The real job titles come from the GenAI
+commit a406414, 2026-09-18; education updated on 2026-12-12, after Henry
+graduated in December 2026). The real job titles come from the GenAI
 variant; the backend detail from the SWE variant is merged in under them.
 Left out on purpose: phone number and street address. Projects are left
 out too: every resume project is already a project on the site.
@@ -14,7 +15,7 @@ Website: www.yarikama.com · LinkedIn: linkedin.com/in/yarikama · GitHub: githu
 
 ## Summary
 
-Software Engineering Intern at Google and former Generative AI Team Lead, shipping production GenAI platforms and agentic developer infrastructure. Grew a B2B platform's client base by 120% and its user base from 3K to 20K through agentic AI systems, advanced RAG and backend infrastructure, including enterprise rollouts at CTBC Bank, MSI and HPE; the product won two major industry awards. Now pursuing an M.C.S. at Rice University, graduating December 2026.
+Software Engineering Intern at Google and former Generative AI Team Lead, shipping production GenAI platforms and agentic developer infrastructure. Grew a B2B platform's client base by 120% and its user base from 3K to 20K through agentic AI systems, advanced RAG and backend infrastructure, including enterprise rollouts at CTBC Bank, MSI and HPE; the product won two major industry awards. M.C.S. from Rice University with a 4.0 GPA.
 
 ## Work experience
 
@@ -42,7 +43,7 @@ MaiAgent is an award-winning B2B generative AI startup.
 
 ## Education
 
-- **Rice University** (Houston, TX), top 20 U.S. university. M.C.S., Computer Science, GPA 4.00/4.00. Aug. 2025 – Dec. 2026 (expected).
+- **Rice University** (Houston, TX), top 20 U.S. university. M.C.S., Computer Science, GPA 4.00/4.00. Aug. 2025 – Dec. 2026.
 - **National Yang Ming Chiao Tung University (NYCU)** (Hsinchu, Taiwan), top 3 university in Taiwan. B.S., Industrial Engineering and Management, GPA 4.07/4.30, two-time Dean's List; minor in Computer Science (domain GPA 4.13/4.30). Sep. 2020 – Jun. 2024.
 
 ## Awards
