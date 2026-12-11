@@ -1131,3 +1131,10 @@ def test_only_known_notes_are_read_once_each_while_they_fit():
         key=(), system_prompt="", sources={}, notes=notes, read_tokens=2 * one - 1
     )
     assert ask.Answer(tight, "?").to_read(["N1", "N2", "N3"]) == ["N1"]
+
+
+def test_chinese_that_reads_the_same_in_both_scripts_gets_traditional():
+    # "hi你好" (2026-12-07) got Simplified from a visitor who then wrote
+    # Traditional; eval/ask q48 checks what the model does with it.
+    assert 'reads the same in both (such as "你好")' in ask.RULES
+    assert "or Traditional if there are none" in ask.RULES
