@@ -1138,3 +1138,9 @@ def test_chinese_that_reads_the_same_in_both_scripts_gets_traditional():
     # Traditional; eval/ask q48 checks what the model does with it.
     assert 'reads the same in both (such as "你好")' in ask.RULES
     assert "or Traditional if there are none" in ask.RULES
+
+
+def test_the_prompt_gives_henrys_chinese_name():
+    # Without it, "許恒睿很強嗎" was once answered about someone else in a
+    # note (2026-12-12): the model cannot know the name otherwise.
+    assert "Henry Hsu (許恒睿 in Chinese)" in ask.RULES
