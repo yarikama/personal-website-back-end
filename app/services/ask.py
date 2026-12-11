@@ -420,6 +420,9 @@ async def snapshot(db: AsyncSession) -> Snapshot:
 
 
 CITATION = re.compile(r"\[([PNR]\d+)\]")
+# Code blocks and inline code: an id there is the answer showing what a
+# citation looks like ("ids like `[P3]`"), not citing it.
+_CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)
 
 # What Markdown adds that the page doesn't show: link targets, then emphasis,
 # code, heading and quote marks.
@@ -459,9 +462,10 @@ def source_of(snap: Snapshot, quote: str, page: str | None) -> Source | None:
 
 def cited(answer: str, sources: dict[str, Source]) -> list[Source]:
     """Sources the answer cites, in order of first mention. Ids the model
-    made up are dropped, so a citation never becomes a broken link."""
+    made up are dropped, so a citation never becomes a broken link, and
+    ids inside code are examples, not citations."""
     seen: dict[str, Source] = {}
-    for id in CITATION.findall(answer):
+    for id in CITATION.findall(_CODE.sub("", answer)):
         if id in sources and id not in seen:
             seen[id] = sources[id]
     return list(seen.values())

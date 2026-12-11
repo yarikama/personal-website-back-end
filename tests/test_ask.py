@@ -295,6 +295,17 @@ def test_citations_follow_first_mention_and_drop_made_up_ids():
     assert [s.id for s in ask.cited(answer, SOURCES)] == ["P1", "R1"]
 
 
+def test_ids_inside_code_are_examples_not_citations():
+    # A visitor's question on 2026-12-07 got "the backend checks that ids
+    # (such as `[P3]`) are real", and P3 was listed as a source.
+    answer = (
+        "It checks the ids (such as `[P3]`) the answer cites [P1].\n\n"
+        "```\n[R1] in a block\n```\n"
+        "Unclosed ```[N1]"
+    )
+    assert [s.id for s in ask.cited(answer, SOURCES)] == ["P1"]
+
+
 # ── the endpoint ─────────────────────────────────────────────────────────────
 
 SNAPSHOT = ask.Snapshot(key=(), system_prompt="RULES AND DOCUMENTS", sources=SOURCES)
