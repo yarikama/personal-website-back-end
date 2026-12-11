@@ -33,7 +33,9 @@ from starlette.datastructures import Secret
 
 from core import config
 from db.dependency import get_db
+from db.models.admin_seen import AdminSeen
 from db.models.admin_setting import AdminSetting
+from db.models.ask import AskQuestion
 from db.models.category import Category
 from db.models.lab_notes import LabNote
 from db.models.learnings import LearningNode
@@ -2049,3 +2051,127 @@ async def test_a_plan_item_without_a_reason_is_refused(tool, plan_rows):
         "set_todays_plan", day=day, items=[{"text": f"{PREFIX}hw4", "bucket": "today"}]
     )
     assert "error" in result
+
+
+# The chat's questions
+
+
+CITED = {"id": "P1", "kind": "project", "title": "PAPIT", "url": None}
+
+
+def asked_at(day: int, hour: int) -> datetime.datetime:
+    # Days in 2001, far from any question a run of the chat keeps.
+    return datetime.datetime(2001, 1, day, hour, tzinfo=datetime.timezone.utc)
+
+
+@pytest.fixture
+def asked(sync_sessions):
+    def clean():
+        with sync_sessions() as db:
+            db.execute(
+                delete(AskQuestion).where(AskQuestion.question.startswith(PREFIX))
+            )
+            db.commit()
+
+    def add(question, day, hour=12, **change):
+        fields = {
+            "question": PREFIX + question,
+            "answer": f"An answer to {question}.",
+            "citations": [
+                {"id": "P1", "kind": "project", "title": "PAPIT", "url": None}
+            ],
+            "status": "answered",
+            "truncated": False,
+            "output_tokens": 5,
+            "duration_ms": 900,
+            "admin": False,
+            "created_at": asked_at(day, hour),
+        }
+        with sync_sessions() as db:
+            db.add(AskQuestion(**{**fields, **change}))
+            db.commit()
+
+    clean()
+    add("first", 1)
+    add("owner", 1, 13, admin=True)
+    add("uncited", 2, citations=[])
+    add("passage", 2, 13, quote="A passage.", page="/notes/x", rating="good")
+    add("cut", 3, truncated=True, rating="bad")
+    add("broke", 3, 13, status="error", citations=[])
+    yield
+    clean()
+
+
+async def listed(tool, **arguments):
+    found = await tool(
+        "list_ask_questions", since="2001-01-01", until="2001-01-03", **arguments
+    )
+    return [q["question"].removeprefix(PREFIX) for q in found["questions"]]
+
+
+async def test_claude_reads_the_questions_newest_first_with_their_answers(tool, asked):
+    found = await tool("list_ask_questions", since="2001-01-01", until="2001-01-03")
+
+    assert found["total"] == 5
+    names = [q["question"].removeprefix(PREFIX) for q in found["questions"]]
+    assert names == ["broke", "cut", "passage", "uncited", "first"]
+    passage = found["questions"][2]
+    assert passage["answer"] == "An answer to passage."
+    assert (passage["quote"], passage["page"]) == ("A passage.", "/notes/x")
+    assert passage["citations"][0]["title"] == "PAPIT"
+    assert passage["rating"] == "good"
+    assert passage["created_at"] == "2001-01-02T13:00:00+00:00"
+
+
+async def test_the_questions_take_the_admin_pages_filters(tool, asked):
+    assert await listed(tool, who="admin") == ["owner"]
+    assert len(await listed(tool, who="all")) == 6
+    assert await listed(tool, uncited=True) == ["broke", "uncited"]
+    assert await listed(tool, passage=True) == ["passage"]
+    assert await listed(tool, failed=True) == ["broke", "cut"]
+    assert await listed(tool, rating="bad") == ["cut"]
+    assert await listed(tool, rating="none") == ["broke", "uncited", "first"]
+
+
+async def test_the_days_given_are_included_whole(tool, asked):
+    found = await tool("list_ask_questions", since="2001-01-02", until="2001-01-02")
+    names = [q["question"].removeprefix(PREFIX) for q in found["questions"]]
+    assert names == ["passage", "uncited"]
+
+
+async def test_questions_page_and_can_leave_the_answers_out(tool, asked):
+    found = await tool(
+        "list_ask_questions",
+        since="2001-01-01",
+        until="2001-01-03",
+        answers=False,
+        limit=2,
+        offset=1,
+    )
+
+    assert found["total"] == 5
+    assert [q["question"].removeprefix(PREFIX) for q in found["questions"]] == [
+        "cut",
+        "passage",
+    ]
+    assert all("answer" not in q for q in found["questions"])
+
+
+async def test_days_in_the_wrong_order_are_refused(tool, asked):
+    found = await tool("list_ask_questions", since="2001-01-03", until="2001-01-01")
+    assert "after" in found["error"]
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+async def test_a_page_is_one_to_a_hundred_questions(tool, asked, limit):
+    assert "error" in await tool("list_ask_questions", limit=limit)
+
+
+async def test_reading_the_questions_marks_nothing_seen(tool, asked, sync_sessions):
+    def seen():
+        with sync_sessions() as db:
+            return [(r.email, r.page, r.seen_at) for r in db.query(AdminSeen)]
+
+    before = seen()
+    await tool("list_ask_questions")
+    assert seen() == before
