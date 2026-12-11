@@ -73,6 +73,25 @@ PYTHONPATH=app ASK_CONTEXT_TOKENS=24576 uv run python eval/ask/build_prompt.py -
 The summary then adds how often the expected note was read, and how long
 choosing took; the time to the first token includes it.
 
+## Judging the answers
+
+Code cannot tell whether an answer is right. `judge.py` asks a judge model,
+served by vLLM under the name `judge`, to grade each answer in a
+results.jsonl against a rubric for its kind (answer, refuse, injection,
+meta), with every document of the prompt the answer was given. An answer
+passes only if the judge passes it and `run.py`'s language, script and
+avoid checks do too.
+
+```bash
+vllm serve google/gemma-4-31B-it-qat-w4a16-ct --served-model-name judge --port 8002
+python3 eval/ask/judge.py /tmp/prompt.json eval/ask/questions.jsonl results.jsonl judged.jsonl http://127.0.0.1:8002
+```
+
+The judge was chosen against 120 answers the owner labelled (2026-12-12):
+Gemma 4 31B with the code checks agreed on 111, an open 9B judge
+(AutoTrust-Decider-Mini-9B) on 100. Its verdicts only measure; they are never
+training data.
+
 ## Choosing notes
 
 Results from 2026-11-11, Qwen3.5-4B (AWQ) on vLLM 0.30, run in the production
