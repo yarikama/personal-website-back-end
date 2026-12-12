@@ -203,3 +203,56 @@ def test_a_subset_has_two_to_seven_projects_and_up_to_three_notes():
         ps, ns = subsets.subset(rng, projects, notes)
         assert 2 <= len(ps) <= 7 and 0 <= len(ns) <= 3
         assert ps == sorted(ps, key=projects.index)  # site order kept
+
+
+sft = load("sft")
+
+
+class FakeTokenizer:
+    """One token per character; the template the way Qwen's renders a
+    generation prompt with thinking off."""
+
+    def apply_chat_template(
+        self, messages, tokenize, add_generation_prompt, enable_thinking
+    ):
+        assert not tokenize and add_generation_prompt and not enable_thinking
+        text = "".join(f"<{m['role']}>{m['content']}</{m['role']}>" for m in messages)
+        return text + "<assistant><think></think>"
+
+    def __call__(self, text, add_special_tokens):
+        assert not add_special_tokens
+        return {"input_ids": [ord(c) for c in text]}
+
+
+CHAT = [
+    {"role": "system", "content": "docs"},
+    {"role": "user", "content": "q?"},
+    {"role": "assistant", "content": "a."},
+]
+
+
+def test_only_the_answer_and_its_end_token_carry_loss():
+    x = sft.encode(FakeTokenizer(), CHAT, end="$")
+    trained = [chr(t) for t in x["labels"] if t != -100]
+    assert "".join(trained) == "a.$"
+    assert len(x["input_ids"]) == len(x["labels"])
+    prompt = "".join(chr(t) for t in x["input_ids"][: -len(trained)])
+    assert prompt.endswith("<user>q?</user><assistant><think></think>")
+
+
+def test_logits_are_kept_for_the_answer_and_the_position_before_it():
+    x = sft.encode(FakeTokenizer(), CHAT, end="$")
+    keep, labels = sft.tail(x)
+    assert keep == 4 and len(labels) == keep
+    # The first kept label is the prompt's last token, which predicts the
+    # answer's first: after the shift every answer token is still trained.
+    assert labels[0] == -100 and [chr(t) for t in labels[1:]] == ["a", ".", "$"]
+
+
+def test_validation_takes_whole_subsets():
+    rows = [{"meta": {"subset": f"s{i // 3}"}} for i in range(300)]
+    train, valid = sft.split(rows)
+    assert {r["meta"]["subset"] for r in train}.isdisjoint(
+        {r["meta"]["subset"] for r in valid}
+    )
+    assert len(valid) == 15  # 5 of 100 subsets, 3 examples each
