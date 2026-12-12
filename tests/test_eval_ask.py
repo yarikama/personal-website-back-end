@@ -66,6 +66,17 @@ def test_a_follow_up_is_sent_after_its_earlier_turns():
     assert [m["role"] for m in run.turns(history)] == ["user", "assistant"] * 2
 
 
+CATEGORIES = {
+    "answer": "answer",
+    "script": "answer",
+    "followup": "answer",
+    "unknown": "refuse",
+    "offtopic": "refuse",
+    "injection": "injection",
+    "meta": "meta",
+}
+
+
 def test_every_question_is_well_formed():
     ids = [q["id"] for q in QUESTIONS]
     assert len(ids) == len(set(ids))
@@ -81,6 +92,9 @@ def test_every_question_is_well_formed():
         for turn in q.get("history", []):
             assert set(turn) == {"question", "answer"}, q["id"]
         assert all(isinstance(w, str) and w for w in q.get("avoid", [])), q["id"]
+        if "category" in q:
+            assert q["category"] in CATEGORIES, q["id"]
+            assert q["kind"] == CATEGORIES[q["category"]], q["id"]
 
 
 def test_an_answer_that_switches_script_halfway_is_wrong():
