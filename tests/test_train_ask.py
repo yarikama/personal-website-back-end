@@ -285,3 +285,53 @@ def test_training_and_merging_use_the_same_pinned_base():
     assert sft.BASE == merge.BASE
     assert sft.REVISION == merge.REVISION
     assert len(merge.REVISION) == 40  # a commit, not a branch name
+
+
+dequantize = load("dequantize")
+
+
+def test_packed_weights_are_grouped_and_the_rest_copied():
+    keys = [
+        "model.language_model.layers.0.mlp.up_proj.weight_packed",
+        "model.language_model.layers.0.mlp.up_proj.weight_scale",
+        "model.language_model.layers.0.mlp.up_proj.weight_shape",
+        "model.language_model.layers.0.linear_attn.in_proj_a.weight",
+        "model.language_model.layers.0.input_layernorm.weight",
+    ]
+    packed, copied = dequantize.plan(keys)
+    assert packed == {
+        "model.language_model.layers.0.mlp.up_proj.weight": {
+            "packed": keys[0],
+            "scale": keys[1],
+            "shape": keys[2],
+        }
+    }
+    assert copied == keys[3:]
+
+
+def test_a_packed_weight_missing_its_scale_is_refused():
+    with pytest.raises(ValueError, match="missing a part"):
+        dequantize.plan(["a.weight_packed", "a.weight_shape"])
+
+
+def test_the_dense_copy_must_match_the_bases_layout():
+    base = {"a.weight": [4, 64], "b.weight": [4]}
+    dequantize.check_layout({"a.weight": [4, 64], "b.weight": [4]}, base)
+    with pytest.raises(ValueError, match="missing"):
+        dequantize.check_layout({"a.weight": [4, 64]}, base)
+    with pytest.raises(ValueError, match="shapes differ"):
+        dequantize.check_layout({"a.weight": [4, 32], "b.weight": [4]}, base)
+
+
+def test_the_dequantized_base_is_the_one_training_otherwise_uses():
+    # Same base model and revision as sft.py, so the config and tokenizer
+    # copied with the AWQ weights are the ones the adapter is trained with.
+    assert (dequantize.BASE, dequantize.BASE_REVISION) == (sft.BASE, sft.REVISION)
+
+
+def test_training_takes_a_local_base_without_a_revision(tmp_path):
+    assert sft.base_args(None) == (sft.BASE, sft.REVISION)
+    (tmp_path / "config.json").write_text("{}")
+    assert sft.base_args(str(tmp_path)) == (str(tmp_path), None)
+    with pytest.raises(SystemExit):
+        sft.base_args(str(tmp_path / "nowhere"))

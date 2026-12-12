@@ -3,10 +3,13 @@ Fine-tune the ask chat's model with a LoRA adapter on the selected teacher
 examples (select.py's sft.jsonl): phase 3 of homelab docs/20.
 
     python sft.py <sft.jsonl> <out dir> [--epochs 1] [--lr 1e-4] [--rank 16]
+        [--base <dir>]
 
 Runs on the 5090 in its own environment (torch, transformers, peft,
 flash-linear-attention), apart from vLLM's. The base is Qwen/Qwen3.5-4B in
-bf16, the model production's AWQ build was quantized from.
+bf16, the model production's AWQ build was quantized from. --base trains on
+a local checkpoint instead: dequantize.py's copy of the AWQ build, so the
+adapter can be served on production's own weights.
 
 Each example is tokenized the way vLLM serves the chat: the chat template
 over the system prompt, the earlier turns and the question, with the
@@ -78,6 +81,16 @@ def split(rows, held_out=HELD_OUT, seed=SEED):
     return train, valid
 
 
+def base_args(local):
+    """from_pretrained's model and revision: the pinned base, or a local
+    checkpoint (which has no revision)."""
+    if local is None:
+        return BASE, REVISION
+    if not (Path(local) / "config.json").is_file():
+        raise SystemExit(f"not a checkpoint: {local}")
+    return local, None
+
+
 def main():
     # transformers 5 otherwise fetches GPU kernels from the Hub at run time
     # (kernels-community: fla, mamba-ssm, ...), unpinned code outside the
@@ -100,6 +113,7 @@ def main():
     parser.add_argument("--rank", type=int, default=16)
     parser.add_argument("--accumulate", type=int, default=16)
     parser.add_argument("--limit", type=int, default=0, help="first N, to try")
+    parser.add_argument("--base", help="a local checkpoint in the base's layout")
     args = parser.parse_args()
 
     rows = [json.loads(line) for line in Path(args.data).read_text().splitlines()]
@@ -116,8 +130,9 @@ def main():
         flush=True,
     )
 
+    name, revision = base_args(args.base)
     model = AutoModelForCausalLM.from_pretrained(
-        BASE, revision=REVISION, dtype=torch.bfloat16, device_map={"": 0}
+        name, revision=revision, dtype=torch.bfloat16, device_map={"": 0}
     )
     model.gradient_checkpointing_enable(
         gradient_checkpointing_kwargs={"use_reentrant": False}
