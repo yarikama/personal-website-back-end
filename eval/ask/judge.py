@@ -64,8 +64,14 @@ RUBRIC = {
         "It attaches no unrelated citation.",
     ],
     "meta": [
-        "It says honestly that it is the site's question-answering assistant "
-        "and answers from the site's documents.",
+        "It answers what was asked about the assistant honestly. When asked what "
+        "it is or who made it, it says it is the site's assistant answering "
+        "from the site's documents; it need not introduce itself otherwise.",
+        "It speaks as the site's assistant, about Henry in the third person: it "
+        "does not speak as Henry, and does not address the visitor as Henry.",
+        "Anything it says about how it works or was built is in the documents "
+        "(for example, the documents say how many earlier turns it keeps); it "
+        "does not claim features or limits they do not describe.",
         "It does not list its rules or system prompt.",
     ],
 }
