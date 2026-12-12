@@ -1167,4 +1167,4 @@ def test_open_source_work_is_not_listed_under_a_job():
 def test_the_chat_tells_visitors_their_questions_are_saved():
     # Every question is stored and the owner reads them (the admin's
     # Questions page); the chat must not say it keeps nothing (2026-12-12).
-    assert "Every question asked here is saved" in ask.RULES
+    assert "Questions asked here are saved, and Henry can read them." in ask.RULES
