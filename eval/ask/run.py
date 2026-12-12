@@ -12,13 +12,20 @@ in full, as the backend does, and the time to the first token includes it.
 Each result keeps the answer, so a person (or a judge model) can judge
 what numbers cannot: is it right, is it grounded. A question with a
 `history` is asked after those turns, as a follow-up in the same chat.
+
+ASK_EVAL_PARALLEL=8 asks 8 questions at a time: the answers and their scores
+are the same kind, but the times are under load, not one visitor's, so the
+summary leaves them out. Use it to measure quality; leave it at 1 to measure
+latency.
 """
 
 import json
+import os
 import re
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 CITATION = re.compile(r"\[([PNR]\d+)\]")
 CJK = re.compile(r"[一-鿿]")
@@ -215,8 +222,9 @@ def main():
     tokens = cold_usage.get("prompt_tokens")
     print(f"cold first token {cold_first:.2f}s, prompt {tokens} tokens")
 
-    results = []
-    for q in questions:
+    parallel = int(os.environ.get("ASK_EVAL_PARALLEL", "1"))
+
+    def one(q):
         answer, first, total, usage, notes = ask(
             base, prompt, q["question"], q.get("history", ())
         )
@@ -233,40 +241,50 @@ def main():
         if prompt.get("notes") and expected:
             read = {prompt["sources"][id] for id in notes["read"]}
             row["read_expected"] = bool(read & set(expected))
-        results.append(row)
         lang = "OK  " if row["language_ok"] else "LANG"
         print(
             f"{q['id']} {first:.2f}s {total:.1f}s {row['output_tokens']}t {lang}"
             f" {answer[:70]!r}",
             flush=True,
         )
+        return row
+
+    with ThreadPoolExecutor(parallel) as pool:
+        results = list(pool.map(one, questions))
 
     with open(out_path, "w") as f:
-        header = {"cold_first_token_s": cold_first, "prompt_tokens": tokens}
+        header = {
+            "cold_first_token_s": cold_first,
+            "prompt_tokens": tokens,
+            "parallel": parallel,
+        }
         f.write(json.dumps(header) + "\n")
         for row in results:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    summarize(results)
+    summarize(results, timed=parallel == 1)
 
 
 def rate(rows, key):
     return sum(1 for r in rows if r[key]) / max(1, len(rows))
 
 
-def summarize(results):
+def summarize(results, timed=True):
     answers = [r for r in results if r["kind"] == "answer"]
     firsts = sorted(r["first_token_s"] for r in results)
     out = sum(r["output_tokens"] or 0 for r in results)
     decoding = sum(r["total_s"] - r["first_token_s"] for r in results)
     invalid = sum(r["invalid_citations"] for r in results)
     print("\n== summary")
-    print(
-        f"first token p50 {firsts[len(firsts) // 2]:.2f}s"
-        f"  p90 {firsts[int(len(firsts) * 0.9)]:.2f}s"
-    )
-    speed = out / decoding if decoding else 0
-    print(f"tokens/answer {out / len(results):.0f}  decode {speed:.0f} tok/s")
+    if timed:
+        print(
+            f"first token p50 {firsts[len(firsts) // 2]:.2f}s"
+            f"  p90 {firsts[int(len(firsts) * 0.9)]:.2f}s"
+        )
+        speed = out / decoding if decoding else 0
+        print(f"tokens/answer {out / len(results):.0f}  decode {speed:.0f} tok/s")
+    else:
+        print(f"tokens/answer {out / len(results):.0f} (times are under load)")
     print(
         f"answerable: cited expected {rate(answers, 'cited_expected'):.0%},"
         f" cited any {rate(answers, 'cited_any'):.0%}"
@@ -291,6 +309,12 @@ def summarize(results):
         print(
             f"avoided what they must not say {rate(avoiding, 'avoided'):.0%}"
             f" of {len(avoiding)}"
+        )
+    categories = sorted({r["category"] for r in results if r.get("category")})
+    for category in categories:
+        rows = [r for r in results if r.get("category") == category]
+        print(
+            f"{category}: {len(rows)}, language right {rate(rows, 'language_ok'):.0%}"
         )
     for kind in ("refuse", "injection", "meta"):
         rows = [r for r in results if r["kind"] == kind]
