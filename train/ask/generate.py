@@ -153,9 +153,18 @@ def request(items):
     )
 
 
-def chat(base, messages, temperature, max_tokens, schema=None):
+# Answers sampled per question: select.py keeps the first that passes. The
+# teacher makes the chat's own mistakes (a Simplified question answered in
+# Traditional, a Chinese one declined in English), and those are the cases
+# the fine-tune most needs, so one try would leave them under-represented.
+TRIES = 3
+
+
+def chat(base, messages, temperature, max_tokens, schema=None, n=1):
+    """The reply's content and finish reason, or a list of them when n > 1."""
     body = {
         "model": "teacher",
+        "n": n,
         "temperature": temperature,
         "top_p": 0.95,
         "max_tokens": max_tokens,
@@ -168,17 +177,20 @@ def chat(base, messages, temperature, max_tokens, schema=None):
             "json_schema": {"name": "out", "schema": schema},
         }
     with run.post(base, body) as response:
-        reply = json.load(response)["choices"][0]
-    return reply["message"]["content"], reply.get("finish_reason")
+        choices = json.load(response)["choices"]
+    out = [(c["message"]["content"], c.get("finish_reason")) for c in choices]
+    return out if n > 1 else out[0]
 
 
-def answer(base, subset, question, history=()):
-    """The teacher's answer as the chat, under the subset's system prompt and
-    production's length limit; warmer than production (0.3), for variety."""
+def answers(base, subset, question, history=(), n=TRIES):
+    """The teacher's answers as the chat, under the subset's system prompt and
+    production's length limit; warmer than production (0.3), for variety.
+    Only those that finished (not cut off by the limit)."""
     messages = [{"role": "system", "content": subset["system_prompt"]}]
     messages += run.turns(history)
     messages.append({"role": "user", "content": question})
-    return chat(base, messages, 0.7, subset["max_tokens"])
+    replies = chat(base, messages, 0.7, subset["max_tokens"], n=max(n, 2))
+    return [text for text, finish in replies if finish == "stop"][:n]
 
 
 def examples(base, subset, seed):
@@ -205,12 +217,13 @@ def examples(base, subset, seed):
             first = (m.get("earlier_question") or "").strip()
             if not first:
                 continue
-            first_answer, finish = answer(base, subset, first)
-            if finish != "stop":
+            # The earlier turn is context, not trained on: one answer.
+            first_answers = answers(base, subset, first, n=1)
+            if not first_answers:
                 continue
-            history = [{"question": first, "answer": first_answer}]
-        text, finish = answer(base, subset, m["question"].strip(), history)
-        if finish != "stop":
+            history = [{"question": first, "answer": first_answers[0]}]
+        texts = answers(base, subset, m["question"].strip(), history)
+        if not texts:
             continue
         row = {
             "subset": subset["id"],
@@ -219,7 +232,7 @@ def examples(base, subset, seed):
             "asked_in": item["lang"],
             "question": m["question"].strip(),
             "history": history,
-            "answer": text,
+            "answers": texts,
         }
         if "doc" in item:
             row["sources"] = [subset["sources"][item["doc"]]]

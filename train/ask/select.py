@@ -5,7 +5,7 @@ them as chat messages for SFT.
     python3 select.py <subsets.jsonl> <raw.jsonl> <questions.jsonl> <out dir> \
         [judge url]
 
-An example is kept only if:
+An answer is kept only if:
 - run.py's code checks pass: the language and Chinese script, no citation
   of a document the subset does not have, no word to avoid;
 - the judge (judge.py's rubric, Gemma 4 31B, served as "judge") passes it
@@ -15,8 +15,9 @@ An example is kept only if:
   never go into training data (homelab docs/20).
 
 The judge only decides what is kept; nothing it writes goes into the data.
-out dir gets sft.jsonl (one {"messages": [...], "meta": {...}} per line)
-and dropped.jsonl, with the reason for each.
+Each question comes with a few answers (generate.py's TRIES): the first
+that passes is kept. out dir gets sft.jsonl (one {"messages": [...],
+"meta": {...}} per line) and dropped.jsonl, with why each answer failed.
 """
 
 import difflib
@@ -67,14 +68,14 @@ def language(question):
     return "zh" if len(run.CJK.findall(question)) > len(question) * 0.1 else "en"
 
 
-def code_reasons(row, sources):
+def code_reasons(row, answer, sources):
     q = {
         "kind": row["kind"],
         "lang": language(row["question"]),
         "question": row["question"],
         "sources": row.get("sources", []),
     }
-    scores = run.score(q, row["answer"], sources)
+    scores = run.score(q, answer, sources)
     reasons = []
     if not scores["language_ok"]:
         reasons.append("language")
@@ -87,14 +88,39 @@ def code_reasons(row, sources):
     return reasons
 
 
-def messages(subset, row):
+def messages(subset, row, answer):
     out = [{"role": "system", "content": subset["system_prompt"]}]
     out += run.turns(row["history"])
     out += [
         {"role": "user", "content": row["question"]},
-        {"role": "assistant", "content": row["answer"]},
+        {"role": "assistant", "content": answer},
     ]
     return out
+
+
+def pick(base, subsets, evaluation, row):
+    """The row, the first of its answers that passes (or None), why each
+    one tried failed, and the judge's last reason."""
+    subset = subsets[row["subset"]]
+    if close(normal(row["question"]), evaluation, EVAL_SIMILAR):
+        return row, None, [["close to an evaluation question"]], None
+    q = {
+        "kind": row["kind"],
+        "question": row["question"],
+        "history": row["history"],
+        "points": POINTS[row["kind"]],
+    }
+    docs = judge.documents(subset)
+    reasons, why = [], None
+    for answer in row["answers"]:
+        failed = code_reasons(row, answer, subset["sources"])
+        if not failed:
+            passed, why = judge.grade(base, docs, q, answer)
+            if passed:
+                return row, answer, reasons, why
+            failed = ["judge"]
+        reasons.append(failed)
+    return row, None, reasons, why
 
 
 def main():
@@ -110,25 +136,8 @@ def main():
         if line.strip()
     ]
 
-    def check(row):
-        subset = subsets[row["subset"]]
-        reasons = code_reasons(row, subset["sources"])
-        if close(normal(row["question"]), evaluation, EVAL_SIMILAR):
-            reasons.append("close to an evaluation question")
-        if reasons:
-            return row, reasons, None
-        q = {
-            "kind": row["kind"],
-            "question": row["question"],
-            "history": row["history"],
-            "points": POINTS[row["kind"]],
-        }
-        docs = judge.documents(subset)
-        passed, why = judge.grade(base, docs, q, row["answer"])
-        return row, ([] if passed else ["judge"]), why
-
     with ThreadPoolExecutor(8) as pool:
-        checked = list(pool.map(check, rows))
+        checked = list(pool.map(lambda row: pick(base, subsets, evaluation, row), rows))
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -138,11 +147,11 @@ def main():
         open(out / "sft.jsonl", "w") as sft,
         open(out / "dropped.jsonl", "w") as drop,
     ):
-        for row, reasons, why in checked:
+        for row, answer, reasons, why in checked:
             n = normal(row["question"])
-            if not reasons and close(n, kept_questions, SELF_SIMILAR):
-                reasons = ["duplicate"]
-            if reasons:
+            if answer is not None and close(n, kept_questions, SELF_SIMILAR):
+                answer, reasons = None, [*reasons, ["duplicate"]]
+            if answer is None:
                 dropped += 1
                 record = {**row, "reasons": reasons, "judge_reason": why}
                 drop.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -151,7 +160,9 @@ def main():
             kept_questions.append(n)
             meta = {k: row[k] for k in ("subset", "category", "kind")}
             meta["lang"] = language(row["question"])
-            line = {"messages": messages(subsets[row["subset"]], row), "meta": meta}
+            meta["try"] = len(reasons) + 1  # which of the answers passed
+            subset = subsets[row["subset"]]
+            line = {"messages": messages(subset, row, answer), "meta": meta}
             sft.write(json.dumps(line, ensure_ascii=False) + "\n")
     print(f"kept {kept}, dropped {dropped}")
 

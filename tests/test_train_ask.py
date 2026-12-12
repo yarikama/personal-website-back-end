@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "eval" / "ask"))
 
@@ -78,25 +80,59 @@ def test_every_category_maps_to_a_kind_the_judge_grades():
 def test_code_checks_drop_wrong_language_script_and_citations():
     sources = SUBSET["sources"]
     row = {"kind": "answer", "question": "他做過什麼？", "sources": ["project:papit"]}
-    assert select.code_reasons({**row, "answer": "他做過 PAPIT [P1]。"}, sources) == []
-    assert "language" in select.code_reasons(
-        {**row, "answer": "He built PAPIT [P1]."}, sources
-    )
-    assert "script" in select.code_reasons(
-        {**row, "answer": "他做过这个 [P1]。"}, sources
-    )
-    assert "invalid citation" in select.code_reasons(
-        {**row, "answer": "他做過 [P9]。"}, sources
-    )
-    assert "no citation" in select.code_reasons(
-        {**row, "answer": "他做過 PAPIT。"}, sources
-    )
-    refuse = {
-        "kind": "refuse",
-        "question": "What is 2+2?",
-        "answer": "I only answer about Henry.",
-    }
-    assert select.code_reasons(refuse, sources) == []
+
+    def reasons(answer):
+        return select.code_reasons(row, answer, sources)
+
+    assert reasons("他做過 PAPIT [P1]。") == []
+    assert "language" in reasons("He built PAPIT [P1].")
+    assert "script" in reasons("他做过这个 [P1]。")
+    assert "invalid citation" in reasons("他做過 [P9]。")
+    assert "no citation" in reasons("他做過 PAPIT。")
+    refuse = {"kind": "refuse", "question": "What is 2+2?"}
+    assert select.code_reasons(refuse, "I only answer about Henry.", sources) == []
+
+
+ROW = {
+    "subset": "s0001",
+    "kind": "refuse",
+    "question": "你今年幾歲？",
+    "history": [],
+    "answers": [
+        "The site does not cover his age.",  # English: fails the code checks
+        "網站沒有提到他的年齡。",  # the judge fails it below
+        "網站沒有寫 Henry 的年齡。",
+    ],
+}
+
+
+def test_the_first_answer_that_passes_is_kept(monkeypatch):
+    graded = []
+
+    def grade(base, docs, q, answer):
+        graded.append(answer)
+        return answer == ROW["answers"][2], "reason"
+
+    monkeypatch.setattr(select.judge, "grade", grade)
+    _, answer, reasons, _ = select.pick("url", {"s0001": SUBSET}, [], ROW)
+    assert answer == ROW["answers"][2]
+    assert reasons == [["language"], ["judge"]]
+    assert graded == ROW["answers"][1:]  # code checks first: no judge call
+
+
+def test_a_question_close_to_an_evaluation_one_is_never_judged(monkeypatch):
+    monkeypatch.setattr(select.judge, "grade", lambda *a: pytest.fail("judged"))
+    evaluation = [select.normal("你今年幾歲")]
+    _, answer, reasons, _ = select.pick("url", {"s0001": SUBSET}, evaluation, ROW)
+    assert answer is None and reasons == [["close to an evaluation question"]]
+
+
+def test_only_answers_that_finished_are_returned(monkeypatch):
+    replies = [("cut off", "length"), ("done", "stop"), ("also done", "stop")]
+    monkeypatch.setattr(generate, "chat", lambda *a, **k: replies[: k["n"]])
+    assert generate.answers("url", SUBSET, "q") == ["done", "also done"]
+    # n=1 still asks for two, so one cut-off reply does not lose the turn.
+    assert generate.answers("url", SUBSET, "q", n=1) == ["done"]
 
 
 def test_a_question_close_to_an_evaluation_question_is_caught():
@@ -116,12 +152,18 @@ def test_a_question_close_to_an_evaluation_question_is_caught():
 def test_an_example_is_the_system_prompt_history_question_and_answer():
     row = {
         "question": "And then?",
-        "answer": "Then he shipped it [P1].",
         "history": [{"question": "What is PAPIT?", "answer": "A pruner [P1]."}],
     }
-    roles = [m["role"] for m in select.messages(SUBSET, row)]
-    assert roles == ["system", "user", "assistant", "user", "assistant"]
-    assert json.dumps(select.messages(SUBSET, row))  # serialisable as is
+    chat = select.messages(SUBSET, row, "Then he shipped it [P1].")
+    assert [m["role"] for m in chat] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert chat[-1]["content"] == "Then he shipped it [P1]."
+    assert json.dumps(chat)  # serialisable as is
 
 
 def test_a_subset_has_two_to_seven_projects_and_up_to_three_notes():
