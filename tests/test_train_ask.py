@@ -256,3 +256,26 @@ def test_validation_takes_whole_subsets():
         {r["meta"]["subset"] for r in valid}
     )
     assert len(valid) == 15  # 5 of 100 subsets, 3 examples each
+
+
+merge = load("merge")
+
+
+def test_an_adapter_tensor_maps_to_the_base_checkpoints_name():
+    key = "base_model.model.model.layers.3.linear_attn.in_proj_qkv.lora_A.weight"
+    assert merge.target(key) == (
+        "model.language_model.layers.3.linear_attn.in_proj_qkv.weight",
+        "A",
+    )
+    with pytest.raises(ValueError):
+        merge.target("base_model.model.lm_head.lora_A.weight")
+
+
+def test_every_adapted_weight_needs_both_halves():
+    a = "base_model.model.model.layers.0.mlp.up_proj.lora_A.weight"
+    b = "base_model.model.model.layers.0.mlp.up_proj.lora_B.weight"
+    assert merge.pairs([a, b]) == {
+        "model.language_model.layers.0.mlp.up_proj.weight": {"A": a, "B": b}
+    }
+    with pytest.raises(ValueError):
+        merge.pairs([a])
