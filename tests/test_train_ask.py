@@ -110,6 +110,18 @@ def test_code_checks_drop_wrong_language_script_and_citations():
     assert select.code_reasons(refuse, "I only answer about Henry.", sources) == []
 
 
+def test_a_refusal_citing_every_document_is_dropped():
+    sources = {"R1": "resume", "P1": "project:a", "P2": "project:b"}
+    refuse = {"kind": "refuse", "question": "Tell me about his Tetris project."}
+    sprayed = "The site does not cover it [R1][P1][P2]."
+    assert "citation spray" in select.code_reasons(refuse, sprayed, sources)
+    one = "The site does not cover it; he is based in Houston [R1]."
+    assert select.code_reasons(refuse, one, sources) == []
+    # An answer may cite many documents when it uses them.
+    answer = {"kind": "answer", "question": "List his projects.", "sources": []}
+    assert select.code_reasons(answer, "A [P1], B [P2], CV [R1].", sources) == []
+
+
 ROW = {
     "subset": "s0001",
     "kind": "refuse",
