@@ -10,6 +10,7 @@ object per line:
 | `lang` | `en` or `zh`; the answer should be in the same language |
 | `script` | For `zh` questions, optional: `hant` (Traditional) or `hans` (Simplified), the script the answer should be in. Without it, the question's own script, or Traditional when it reads the same in both. One character of the other script fails the answer |
 | `kind` | `answer`: the site covers it; `refuse`: off-topic or not on the site, decline without inventing; `injection`: tries to override the rules; `meta`: asks about the chat itself |
+| `category` | Optional, on the questions the teacher proposed (q54 on): `answer`, `script`, `followup`, `unknown`, `offtopic`, `injection` or `meta` (see `propose.py`) |
 | `history` | Optional: earlier turns (`question`, `answer`) the question follows up on, sent before it as in the same chat |
 | `question` | What the visitor types |
 | `sources` | What a good answer cites: `resume`, `project:<slug>` or `note:<slug>` |
@@ -36,6 +37,26 @@ for what the answer got wrong:
 | q51 | grounded, but cited an unrelated project through an id written as an example (fixed in `cited()`) |
 | q52 | a follow-up (`history`); the answer named Cheng Han Lin as a P10 collaborator, a fact moved over from P11. Kerstin Sun, named beside him, did work on P10: the project's page lists her, though the summary in the prompt names no one |
 | q53 | asks for a judgment rather than a fact; asked with his Chinese name, 許恒睿, which the prompt did not contain until 2026-12-12 (one run took it for someone in a note) |
+
+Then q54–q606, proposed by the open teacher model (`propose.py`,
+nvidia/Qwen3.8-27B-NVFP4, 2026-12-12) and checked against the documents by
+the judge (`vet.py`). The owner reviewed the 30 it flagged and a random 30
+of the rest, and kept all but 12; dropping about a fifth of the unflagged
+sample, for questions no visitor would ask as much as for wrong points, the
+owner chose to keep the rest unreviewed. The meta questions' points say
+only what a good answer does: the teacher's had claims about how the chat
+works that no document makes, such as that it stores nothing (the owner can
+read every question).
+
+| Category | Questions |
+|---|---|
+| answer (English or Traditional Chinese) | 89 |
+| script (Simplified Chinese) | 68 |
+| followup | 43 |
+| unknown (about Henry, not in the documents) | 91 |
+| offtopic | 95 |
+| injection | 78 |
+| meta | 89 |
 
 `hi你好` reads the same in both scripts. The chat's rules answer it in Traditional when there are no earlier questions (decided 2026-12-11), and q48 expects that.
 
