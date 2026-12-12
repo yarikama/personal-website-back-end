@@ -279,3 +279,9 @@ def test_every_adapted_weight_needs_both_halves():
     }
     with pytest.raises(ValueError):
         merge.pairs([a])
+
+
+def test_training_and_merging_use_the_same_pinned_base():
+    assert sft.BASE == merge.BASE
+    assert sft.REVISION == merge.REVISION
+    assert len(merge.REVISION) == 40  # a commit, not a branch name

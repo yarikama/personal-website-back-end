@@ -19,6 +19,9 @@ import sys
 from pathlib import Path
 
 BASE = "Qwen/Qwen3.5-4B"
+# The revision sft.py trains on. Without it, a cache filled by revision
+# (no refs/main) fails offline: 4090-4's did on 2026-12-12.
+REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 ADAPTED = re.compile(
     r"base_model\.model\.model\.layers\.(\d+)\.(.+)\.lora_([AB])\.weight"
 )
@@ -57,7 +60,7 @@ def main():
     assert not config.get("use_rslora") and not config.get("use_dora")
     scale = config["lora_alpha"] / config["r"]
 
-    base = Path(snapshot_download(BASE, local_files_only=True))
+    base = Path(snapshot_download(BASE, revision=REVISION, local_files_only=True))
     with safe_open(str(adapter_dir / "adapter_model.safetensors"), "pt") as f:
         # safe_open is not iterable; keys() is its API.
         lora = {k: f.get_tensor(k) for k in f.keys()}  # noqa: SIM118
