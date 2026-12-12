@@ -24,6 +24,9 @@ import sys
 from pathlib import Path
 
 BASE = "Qwen/Qwen3.5-4B"
+# Pinned: the same weights wherever it runs, and found in a cache that
+# was filled by revision (which has no refs/main).
+REVISION = "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 SEED = 20261212
 HELD_OUT = 0.05
 # LoRA on every linear layer of the language model: full attention, linear
@@ -103,7 +106,7 @@ def main():
     if args.limit:
         rows = rows[: args.limit]
     train_rows, valid_rows = split(rows)
-    tokenizer = AutoTokenizer.from_pretrained(BASE)
+    tokenizer = AutoTokenizer.from_pretrained(BASE, revision=REVISION)
     train = [encode(tokenizer, r["messages"]) for r in train_rows]
     valid = [encode(tokenizer, r["messages"]) for r in valid_rows]
     lengths = sorted(len(x["input_ids"]) for x in train)
@@ -114,7 +117,7 @@ def main():
     )
 
     model = AutoModelForCausalLM.from_pretrained(
-        BASE, dtype=torch.bfloat16, device_map={"": 0}
+        BASE, revision=REVISION, dtype=torch.bfloat16, device_map={"": 0}
     )
     model.gradient_checkpointing_enable(
         gradient_checkpointing_kwargs={"use_reentrant": False}
