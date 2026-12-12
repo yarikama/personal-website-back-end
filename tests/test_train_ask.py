@@ -7,6 +7,7 @@ teacher and the judge run on a GPU.
 import importlib.util
 import json
 import random
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -335,3 +336,58 @@ def test_training_takes_a_local_base_without_a_revision(tmp_path):
     assert sft.base_args(str(tmp_path)) == (str(tmp_path), None)
     with pytest.raises(SystemExit):
         sft.base_args(str(tmp_path / "nowhere"))
+
+
+quantize = load("quantize")
+
+
+def matches(pattern, name):
+    return re.fullmatch(pattern.removeprefix("re:"), name) is not None
+
+
+def test_requantizing_keeps_unquantized_what_production_left_unquantized():
+    layer = "model.language_model.layers.4.linear_attn."
+    skipped = [
+        layer + "in_proj_a",
+        layer + "in_proj_b",
+        "lm_head",
+        "model.language_model.embed_tokens",
+        "model.visual.blocks.0.mlp.linear_fc1",
+    ]
+    quantized = [
+        layer + "in_proj_qkv",
+        layer + "in_proj_z",
+        layer + "out_proj",
+        "model.language_model.layers.3.self_attn.q_proj",
+        "model.language_model.layers.0.mlp.up_proj",
+    ]
+    assert all(any(matches(p, n) for p in quantize.IGNORE) for n in skipped)
+    assert not any(matches(p, n) for p in quantize.IGNORE for n in quantized)
+
+
+def test_smoothing_touches_only_the_full_attention_layers():
+    qkv = quantize.mappings()[0]
+    assert matches(qkv["smooth_layer"], "model.language_model.layers.7.input_layernorm")
+    assert not matches(
+        qkv["smooth_layer"], "model.language_model.layers.6.input_layernorm"
+    )
+    assert not matches(
+        qkv["smooth_layer"], "model.language_model.layers.27.input_layernorm.x"
+    )
+
+
+def test_the_scheme_is_production_s_four_bit_groups_of_32():
+    w = quantize.scheme()["weights"]
+    assert (w["num_bits"], w["group_size"], w["symmetric"], w["observer"]) == (
+        4,
+        32,
+        True,
+        "mse",
+    )
+
+
+def test_calibration_draws_the_same_training_examples_every_time():
+    rows = [{"messages": [{"role": "user", "content": str(i)}]} for i in range(1000)]
+    first = quantize.calibration(rows, n=10)
+    assert first == quantize.calibration(rows, n=10)
+    assert len(first) == 10 and first != [r["messages"] for r in rows[:10]]
