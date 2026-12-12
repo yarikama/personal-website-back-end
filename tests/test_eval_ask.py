@@ -146,3 +146,57 @@ def test_a_parallel_run_keeps_the_questions_order(tmp_path, monkeypatch):
     lines = out.read_text().splitlines()
     assert json.loads(lines[0])["parallel"] == 8
     assert [json.loads(line)["id"] for line in lines[1:]] == [r["id"] for r in rows]
+
+
+def run_one(tmp_path, monkeypatch, self_history):
+    """One follow-up through run.main, with a fake model that cites and
+    records the history it was given."""
+    seen = []
+
+    def ask(base, prompt, question, history=()):
+        seen.append((question, [dict(t) for t in history]))
+        return f"{question} answered [P1].", 0.1, 0.2, {"completion_tokens": 3}, {}
+
+    monkeypatch.setattr(run, "ask", ask)
+    if self_history:
+        monkeypatch.setenv("ASK_EVAL_SELF_HISTORY", "1")
+    prompt = tmp_path / "prompt.json"
+    prompt.write_text(json.dumps({"sources": {"P1": "project:a"}}))
+    q = {
+        "id": "q1",
+        "kind": "answer",
+        "lang": "en",
+        "question": "And then?",
+        "sources": ["project:a"],
+        "history": [{"question": "What is A?", "answer": "A is a tool."}],
+    }
+    questions = tmp_path / "questions.jsonl"
+    questions.write_text(json.dumps(q) + "\n")
+    out = tmp_path / "results.jsonl"
+    monkeypatch.setattr(
+        run.sys, "argv", ["run.py", str(prompt), str(questions), str(out)]
+    )
+    run.main()
+    header, row = map(json.loads, out.read_text().splitlines())
+    return seen, header, row
+
+
+def test_the_written_history_is_used_by_default(tmp_path, monkeypatch):
+    seen, header, row = run_one(tmp_path, monkeypatch, self_history=False)
+    assert header["self_history"] is False
+    assert seen[-1] == (
+        "And then?",
+        [{"question": "What is A?", "answer": "A is a tool."}],
+    )
+    assert row["history"][0]["answer"] == "A is a tool."
+
+
+def test_self_history_has_the_model_answer_the_earlier_turns(tmp_path, monkeypatch):
+    # In production the history holds the chat's own answers, citations
+    # included; the written ones in questions.jsonl have none.
+    seen, header, row = run_one(tmp_path, monkeypatch, self_history=True)
+    assert header["self_history"] is True
+    own = [{"question": "What is A?", "answer": "What is A? answered [P1]."}]
+    assert seen[-2] == ("What is A?", [])  # the earlier turn, asked first
+    assert seen[-1] == ("And then?", own)
+    assert row["history"] == own  # kept, so the judge sees what was followed
