@@ -115,7 +115,7 @@ def pick(base, subsets, evaluation, row):
     for answer in row["answers"]:
         failed = code_reasons(row, answer, subset["sources"])
         if not failed:
-            passed, why = judge.grade(base, docs, q, answer)
+            passed, why = judge.grade(base, docs, q, answer, judge.rules(subset))
             if passed:
                 return row, answer, reasons, why
             failed = ["judge"]

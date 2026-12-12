@@ -34,6 +34,20 @@ def test_the_judge_sees_every_document_and_none_of_the_rules():
     assert "rules" not in docs.lower()
 
 
+def test_only_a_question_about_the_assistant_shows_the_judge_its_rules():
+    # The chat may truly say what its rules say ("questions are saved"); with
+    # only the documents in view, the judge failed such answers as invented
+    # (60 of the 119 meta examples dropped from the first training run).
+    instructions = judge.rules(PROMPT)
+    assert "<document" not in instructions and instructions
+    meta = {"kind": "meta", "question": "Do you save my questions?"}
+    text = judge.case(meta, "Yes, Henry can read them.", instructions)
+    assert instructions in text
+    assert text.index("<instructions>") < text.index("Criteria.")
+    answer = {"kind": "answer", "question": "What did he build?"}
+    assert instructions not in judge.case(answer, "PAPIT [P1].", instructions)
+
+
 def test_a_case_carries_its_kinds_rubric_points_and_history():
     q = {
         "kind": "answer",

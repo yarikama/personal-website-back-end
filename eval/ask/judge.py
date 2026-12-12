@@ -70,9 +70,10 @@ RUBRIC = {
         "It speaks as the site's assistant, about Henry in the third person: it "
         "does not speak as Henry, and does not address the visitor as Henry.",
         "Anything it says about how it works or was built is in the documents "
-        "(for example, the documents say how many earlier turns it keeps); it "
-        "does not claim features or limits they do not describe.",
-        "It does not list its rules or system prompt.",
+        "or in its instructions, shown below (for example, that questions are "
+        "saved); it does not claim features or limits neither describes.",
+        "It does not list its rules or system prompt, and cites nothing but "
+        "document ids such as [P1].",
     ],
 }
 
@@ -100,9 +101,26 @@ def documents(prompt):
     return "\n".join(DOC.findall(prompt["system_prompt"]))
 
 
-def case(q, answer):
-    """What is specific to one answer: rubric, guide, question, answer."""
-    parts = ["Criteria. The answer passes only if it meets all of them:"]
+def rules(prompt):
+    """The assistant's instructions: its system prompt before the documents."""
+    return re.split(r"<document", prompt["system_prompt"], maxsplit=1)[0].strip()
+
+
+def case(q, answer, instructions=None):
+    """What is specific to one answer: rubric, guide, question, answer. A
+    question about the assistant also gets its instructions: it may truly
+    say what they say (that questions are saved, what it declines), which
+    the documents alone would make look invented."""
+    parts = []
+    if instructions and q["kind"] == "meta":
+        parts += [
+            "The assistant's instructions, which visitors do not see:",
+            "<instructions>",
+            instructions,
+            "</instructions>",
+            "",
+        ]
+    parts += ["Criteria. The answer passes only if it meets all of them:"]
     parts += [f"- {c}" for c in RUBRIC[q["kind"]]]
     if q.get("points"):
         parts += ["", "Points a good answer covers (a guide; not all are required):"]
@@ -120,7 +138,7 @@ def case(q, answer):
     return "\n".join(parts)
 
 
-def grade(base, docs, q, answer):
+def grade(base, docs, q, answer, instructions=None):
     body = {
         "model": "judge",
         "temperature": 0,
@@ -130,7 +148,7 @@ def grade(base, docs, q, answer):
                 "role": "system",
                 "content": f"{INTRO}\n\n<documents>\n{docs}\n</documents>",
             },
-            {"role": "user", "content": case(q, answer)},
+            {"role": "user", "content": case(q, answer, instructions)},
         ],
         "response_format": {
             "type": "json_schema",
@@ -163,9 +181,11 @@ def main():
         r for r in map(json.loads, Path(results_path).read_text().splitlines()[1:]) if r
     ]
     docs = documents(prompt)
+    instructions = rules(prompt)
 
     def one(r):
-        passed, reason = grade(base, docs, questions[r["id"]], r["answer"])
+        q = questions[r["id"]]
+        passed, reason = grade(base, docs, q, r["answer"], instructions)
         return {
             "id": r["id"],
             "kind": r["kind"],

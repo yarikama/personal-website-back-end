@@ -126,7 +126,7 @@ ROW = {
 def test_the_first_answer_that_passes_is_kept(monkeypatch):
     graded = []
 
-    def grade(base, docs, q, answer):
+    def grade(base, docs, q, answer, instructions=None):
         graded.append(answer)
         return answer == ROW["answers"][2], "reason"
 
