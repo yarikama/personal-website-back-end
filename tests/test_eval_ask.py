@@ -116,3 +116,33 @@ def test_a_chinese_question_without_a_script_is_held_to_its_own():
     assert run.score(q, "他负责生成式 AI 团队。", {})["script_ok"] is False
     # Reads the same in both scripts: Traditional, as the chat's rules say.
     assert run.expected_script({"lang": "zh", "question": "hi你好"}) == "hant"
+
+
+def test_a_parallel_run_keeps_the_questions_order(tmp_path, monkeypatch):
+    # Answers come back out of order under ASK_EVAL_PARALLEL; the results
+    # file must still follow questions.jsonl.
+    import random
+    import time
+
+    def ask(base, prompt, question, history=()):
+        time.sleep(random.random() / 100)
+        return f"answer to {question}", 0.1, 0.2, {"completion_tokens": 3}, {}
+
+    monkeypatch.setattr(run, "ask", ask)
+    monkeypatch.setenv("ASK_EVAL_PARALLEL", "8")
+    prompt = tmp_path / "prompt.json"
+    prompt.write_text(json.dumps({"sources": {}}))
+    questions = tmp_path / "questions.jsonl"
+    rows = [
+        {"id": f"q{i}", "kind": "refuse", "lang": "en", "question": f"Q{i}"}
+        for i in range(30)
+    ]
+    questions.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    out = tmp_path / "results.jsonl"
+    monkeypatch.setattr(
+        run.sys, "argv", ["run.py", str(prompt), str(questions), str(out)]
+    )
+    run.main()
+    lines = out.read_text().splitlines()
+    assert json.loads(lines[0])["parallel"] == 8
+    assert [json.loads(line)["id"] for line in lines[1:]] == [r["id"] for r in rows]
