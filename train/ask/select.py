@@ -35,6 +35,10 @@ import run
 # Below the evaluation set's own threshold (propose.py, 0.85): a training
 # question must be clearly different from every evaluation question.
 EVAL_SIMILAR = 0.75
+# A refusal citing this many documents is citing everything it was given,
+# not what supports it: 125 of 343 kept deleted-fact refusals in the first
+# full run did, and the judge let them pass.
+SPRAY = 3
 SELF_SIMILAR = 0.9
 
 POINTS = {
@@ -85,6 +89,9 @@ def code_reasons(row, answer, sources):
         reasons.append("invalid citation")
     if row["kind"] == "answer" and not scores.get("cited_any"):
         reasons.append("no citation")
+    cited = set(run.CITATION.findall(run.CODE.sub("", answer)))
+    if row["kind"] == "refuse" and len(cited) >= SPRAY:
+        reasons.append("citation spray")
     return reasons
 
 
