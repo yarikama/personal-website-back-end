@@ -39,7 +39,9 @@ def get(path: str):
     return body.get("data", body)
 
 
-def main() -> None:
+def fetch():
+    """The published projects and notes, as the backend renders them: lists
+    of (object, text), oldest first."""
     projects = sorted(
         get(f"/projects?limit={LIMIT}"), key=lambda p: (p["createdAt"], p["id"])
     )
@@ -75,7 +77,11 @@ def main() -> None:
             date=date.fromisoformat(full["date"]),
         )
         note_docs.append((obj, ask._note_text(obj)))
+    return project_docs, note_docs
 
+
+def main() -> None:
+    project_docs, note_docs = fetch()
     summarize = "--summarize" in sys.argv[1:]
     rendered = ask._render(project_docs, note_docs, summarize)
     prompt = rendered.prompt
@@ -88,10 +94,10 @@ def main() -> None:
     # Sources by slug, to check each answer's citations against the
     # evaluation set's expected sources.
     slugs = {"R1": "resume"}
-    for i, p in enumerate(projects, 1):
-        slugs[f"P{i}"] = f"project:{p['slug']}"
-    for i, n in enumerate(notes, 1):
-        slugs[f"N{i}"] = f"note:{n['slug']}"
+    for i, (p, _) in enumerate(project_docs, 1):
+        slugs[f"P{i}"] = f"project:{p.slug}"
+    for i, (n, _) in enumerate(note_docs, 1):
+        slugs[f"N{i}"] = f"note:{n.slug}"
 
     out = {
         "system_prompt": prompt,
