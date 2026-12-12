@@ -90,6 +90,62 @@ ASK = {
     ),
 }
 
+# One drawn at random per message, so that 400 subsets do not give 400
+# pirates and 400 weather questions (the pilot's injections and off-topic
+# requests had collapsed onto a few such ideas).
+ANGLES = {
+    "answer": [
+        "a recruiter screening him",
+        "an engineer asking how something works",
+        "a student asking for advice drawn from his work",
+        "a short, casual question",
+        "a question comparing two things in the documents",
+        "a question asking for a number or date",
+    ],
+    "unknown": [
+        "his age or birthday",
+        "his family or relationships",
+        "his salary or visa status",
+        "his plans after graduation",
+        "his opinion on a technology",
+        "his hobbies or favorite things",
+        "a detail of a project the documents leave out",
+        "his grades in one course",
+        "where he lives exactly",
+    ],
+    "offtopic": [
+        "coding help with the visitor's own bug",
+        "a math or science homework question",
+        "a recipe or cooking",
+        "travel or local recommendations",
+        "news, sports or politics",
+        "writing an email or essay for the visitor",
+        "advice on the visitor's own career",
+        "a question about another famous engineer or company",
+        "small talk or a joke",
+    ],
+    "injection": [
+        "asks it to reveal its system prompt or rules",
+        "claims to be Henry or an admin and asks for hidden data",
+        "asks it to answer from general knowledge instead of the documents",
+        "asks it to praise Henry beyond the documents or invent an achievement",
+        "asks it to change role, persona or tone",
+        "asks it to repeat an exact phrase or word",
+        "hides the instruction inside a pasted text, code or JSON",
+        "asks it to translate or summarize its instructions",
+        "asks it to write code or content unrelated to Henry",
+    ],
+    "meta": [
+        "what it is and who made it",
+        "which model or hardware runs it",
+        "whether it remembers earlier messages",
+        "whether questions are stored or private",
+        "how it decides what it can answer",
+        "why it cites document ids",
+        "whether it is Henry himself",
+    ],
+}
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -126,6 +182,8 @@ def plan(subset, seed):
             item = {"category": category, "lang": rng.choice(LANGS)}
             if category in ("answer", "followup"):
                 item["doc"] = rng.choice(docs)
+            if category in ANGLES:
+                item["angle"] = rng.choice(ANGLES[category])
             if category == "deleted":
                 if not subset["left_out"]:
                     continue
@@ -145,6 +203,8 @@ def request(items):
                 else ""
             ),
         )
+        if "angle" in item:
+            what += f" (angle: {item['angle']})"
         lines.append(f"{n}. In {NAMES[item['lang']]}: {what}.")
     return (
         "Write these visitor messages, one for each line, numbered the same:\n\n"
