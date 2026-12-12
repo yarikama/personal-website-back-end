@@ -71,6 +71,24 @@ PYTHONPATH=app ASK_CONTEXT_TOKENS=24576 uv run python eval/ask/build_prompt.py -
 The summary then adds how often the expected note was read, and how long
 choosing took; the time to the first token includes it.
 
+## Proposing new questions
+
+`propose.py` has the open teacher model (served by vLLM as `teacher`,
+nvidia/Qwen3.8-27B-NVFP4 on 2026-12-12) propose candidate questions from the
+documents of a prompt.json, by category: answerable in English or
+Traditional Chinese, answerable in Simplified Chinese, follow-ups, about
+Henry but not in the documents, off-topic, injection and about the chat
+itself. Candidates too close to a question already here, or to each other,
+are dropped. The owner keeps or drops each one; only kept questions are
+added here.
+
+```bash
+python3 eval/ask/propose.py /tmp/prompt.json eval/ask/questions.jsonl candidates.jsonl http://127.0.0.1:8003
+```
+
+The first run (2026-12-12) proposed 565 candidates in about 6 minutes on an
+RTX 5090.
+
 ## Judging the answers
 
 Code cannot tell whether an answer is right. `judge.py` asks a judge model,
