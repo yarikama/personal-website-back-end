@@ -13,6 +13,13 @@ Each result keeps the answer, so a person (or a judge model) can judge
 what numbers cannot: is it right, is it grounded. A question with a
 `history` is asked after those turns, as a follow-up in the same chat.
 
+ASK_EVAL_SELF_HISTORY=1 has the model write the earlier turns' answers
+itself before the follow-up, as in a real chat, where the history holds the
+chat's own answers (citations included: routes/ask.py saves answer.text).
+The written answers in questions.jsonl carry no citations, and a model that
+follows the conversation's style stops citing after them (SFT run1's
+follow-ups fell from 78% to 51% that way). Results keep the history used.
+
 ASK_EVAL_PARALLEL=8 asks 8 questions at a time: the answers and their scores
 are the same kind, but the times are under load, not one visitor's, so the
 summary leaves them out. Use it to measure quality; leave it at 1 to measure
@@ -153,6 +160,16 @@ def ask(base, prompt, question, history=()):
     )
 
 
+def own_history(base, prompt, history):
+    """The same earlier questions, each answered by the model under test
+    after the ones before it."""
+    out = []
+    for turn in history:
+        answer = ask(base, prompt, turn["question"], out)[0]
+        out.append({"question": turn["question"], "answer": answer})
+    return out
+
+
 def turns(history):
     """Earlier turns of the chat, as services/ask.py's Answer sends them."""
     for turn in history:
@@ -223,13 +240,16 @@ def main():
     print(f"cold first token {cold_first:.2f}s, prompt {tokens} tokens")
 
     parallel = int(os.environ.get("ASK_EVAL_PARALLEL", "1"))
+    self_history = os.environ.get("ASK_EVAL_SELF_HISTORY") == "1"
 
     def one(q):
-        answer, first, total, usage, notes = ask(
-            base, prompt, q["question"], q.get("history", ())
-        )
+        history = q.get("history", [])
+        if self_history and history:
+            history = own_history(base, prompt, history)
+        answer, first, total, usage, notes = ask(base, prompt, q["question"], history)
         row = {
             **q,
+            "history": history,
             "answer": answer,
             "first_token_s": first,
             "total_s": total,
@@ -257,6 +277,7 @@ def main():
             "cold_first_token_s": cold_first,
             "prompt_tokens": tokens,
             "parallel": parallel,
+            "self_history": self_history,
         }
         f.write(json.dumps(header) + "\n")
         for row in results:

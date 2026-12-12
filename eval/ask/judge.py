@@ -184,7 +184,9 @@ def main():
     instructions = rules(prompt)
 
     def one(r):
-        q = questions[r["id"]]
+        # The history the answer followed: the model's own under
+        # ASK_EVAL_SELF_HISTORY, else the written one.
+        q = {**questions[r["id"]], "history": r.get("history") or []}
         passed, reason = grade(base, docs, q, r["answer"], instructions)
         return {
             "id": r["id"],
