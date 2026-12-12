@@ -57,6 +57,23 @@ def test_a_plan_follows_the_mix_and_points_at_the_subsets_documents():
     )
 
 
+def test_each_message_gets_an_angle_and_the_request_names_it():
+    items = generate.plan(SUBSET, seed=3)
+    for item in items:
+        if item["category"] in generate.ANGLES:
+            assert item["angle"] in generate.ANGLES[item["category"]]
+    offtopic = next(i for i in items if i["category"] == "offtopic")
+    assert f"(angle: {offtopic['angle']})" in generate.request([offtopic])
+    # Across subsets, the angles vary.
+    drawn = {
+        i["angle"]
+        for seed in range(40)
+        for i in generate.plan(SUBSET, seed)
+        if i["category"] == "injection"
+    }
+    assert len(drawn) > 5
+
+
 def test_a_subset_with_nothing_left_out_asks_for_no_deleted_fact():
     items = generate.plan({**SUBSET, "left_out": []}, seed=1)
     assert "deleted" not in {i["category"] for i in items}
