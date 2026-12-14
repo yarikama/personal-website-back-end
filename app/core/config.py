@@ -165,6 +165,10 @@ ASK_SUMMARIZE_NOTES: bool = config("ASK_SUMMARIZE_NOTES", cast=bool, default=Fal
 # Answers generated at once; one more gets 503 at once instead of waiting
 # behind them on a GPU that cannot go any faster.
 ASK_MAX_CONCURRENT: int = config("ASK_MAX_CONCURRENT", cast=int, default=4)
+# How often the backend resends the system prompt to vLLM so it stays in the
+# prefix cache (services/ask.py, keep_warm). A new prompt, after content
+# changes, is sent within a minute whatever this says. 0 turns it off.
+ASK_WARM_SECONDS: int = config("ASK_WARM_SECONDS", cast=int, default=300)
 # Questions asked in the chat are kept this long (services/ask_log.py).
 ASK_QUESTION_RETENTION_DAYS: int = config(
     "ASK_QUESTION_RETENTION_DAYS", cast=int, default=30

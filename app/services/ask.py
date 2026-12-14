@@ -19,11 +19,12 @@ so a question in Chinese still finds a note in English, which keyword search
 would not.
 """
 
+import asyncio
 import json
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -33,7 +34,7 @@ import httpx
 from loguru import logger
 from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core import config
 from db.models.lab_notes import LabNote
@@ -115,6 +116,23 @@ CHOOSE_FAILED = Counter(
 # cancelled: the visitor left before the answer was complete.
 for _result in ("answered", "busy", "unavailable", "error", "cancelled"):
     REQUESTS.labels(_result)
+
+WARMUPS = Counter(
+    "ask_warmups_total",
+    "Requests that put the system prompt in vLLM's prefix cache before a "
+    "visitor asks, by result.",
+    ["result"],
+)
+WARM_SECONDS = Histogram(
+    "ask_warm_seconds",
+    "How long a warm-up took: seconds when vLLM had to compute the whole "
+    "system prompt, well under one when it was still cached.",
+    buckets=(0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 40),
+)
+for _result in ("ok", "failed"):
+    WARMUPS.labels(_result)
+# How often keep_warm() checks whether the content changed.
+WARM_TICK = 60.0
 
 # Tests swap in an httpx.MockTransport.
 _transport: httpx.AsyncBaseTransport | None = None
@@ -708,3 +726,90 @@ class Answer:
             await response.aclose()
         if client is not None:
             await client.aclose()
+
+
+# ── keeping the prefix cached ────────────────────────────────────────────────
+#
+# The system prompt is cached in vLLM's GPU memory, so only the first
+# question after a change pays for computing it: about 9.5 s for 17.5k
+# tokens on the laptop GPU (2026-12-14), against well under a second once
+# cached. The cache is lost when vLLM restarts and goes stale when published
+# content changes. keep_warm() sends the prompt itself, so that first
+# question is no visitor's.
+
+
+def warm_request(snap: Snapshot) -> dict[str, Any]:
+    """The system prompt and a one-word message, for one token: vLLM caches
+    the prompt as it would for a question, and generates next to nothing.
+    Sent to the model directly, never through the route, so no question is
+    logged or counted."""
+    return {
+        "model": config.ASK_MODEL,
+        "messages": [
+            {"role": "system", "content": snap.system_prompt},
+            {"role": "user", "content": "Hello"},
+        ],
+        "max_tokens": 1,
+        "temperature": 0,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+
+
+async def warm(snap: Snapshot) -> bool:
+    """Puts the system prompt in vLLM's prefix cache. False if vLLM could
+    not be reached or refused, to try again later."""
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(120.0, connect=3.0), transport=_transport
+        ) as client:
+            response = await client.post(
+                f"{config.ASK_URL.rstrip('/')}/v1/chat/completions",
+                json=warm_request(snap),
+            )
+        ok = response.status_code == 200
+        if not ok:
+            logger.warning(f"Ask: warm-up got {response.status_code}")
+    except httpx.HTTPError as error:
+        logger.warning(f"Ask: warm-up failed: {error!r}")
+        ok = False
+    WARMUPS.labels("ok" if ok else "failed").inc()
+    if ok:
+        WARM_SECONDS.observe(time.perf_counter() - started)
+    return ok
+
+
+@dataclass
+class Warmth:
+    """When the prompt was last put in the cache, and which prompt."""
+
+    key: ContentKey | None = None
+    at: float = -math.inf
+
+    def due(self, key: ContentKey, now: float) -> bool:
+        """A new prompt at once; the same one again every ASK_WARM_SECONDS,
+        in case vLLM restarted and lost it."""
+        return key != self.key or now - self.at >= config.ASK_WARM_SECONDS
+
+
+async def keep_warm(
+    sessions: async_sessionmaker[AsyncSession],
+    tick: float = WARM_TICK,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Runs for the app's life (core/events.py). A failed warm-up is tried
+    again on the next tick, so after vLLM restarts the prompt is back in its
+    cache within a minute of the model answering again."""
+    warmth = Warmth()
+    while True:
+        try:
+            async with sessions() as db:
+                snap = await snapshot(db)
+            now = time.monotonic()
+            if warmth.due(snap.key, now) and await warm(snap):
+                warmth.key, warmth.at = snap.key, now
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # the database, say; try again next tick
+            logger.warning(f"Ask: could not check the prompt to warm: {error!r}")
+        await sleep(tick)
