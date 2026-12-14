@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import date
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -1168,3 +1169,115 @@ def test_the_chat_tells_visitors_their_questions_are_saved():
     # Every question is stored and the owner reads them (the admin's
     # Questions page); the chat must not say it keeps nothing (2026-12-12).
     assert "Questions asked here are saved, and Henry can read them." in ask.RULES
+
+
+# ── keeping the prefix cached ────────────────────────────────────────────────
+
+
+def test_the_warm_up_sends_the_same_system_prompt_as_an_answer(monkeypatch):
+    # vLLM caches by exact tokens: any difference and the warm-up caches
+    # nothing a question can use.
+    monkeypatch.setattr(config, "ASK_MODEL", "ask-sft")
+    request = ask.warm_request(SNAPSHOT)
+    answer = ask.Answer(SNAPSHOT, "What does he work on?")
+    assert request["messages"][0] == answer.messages()[0]
+    assert request["model"] == "ask-sft"
+    assert request["max_tokens"] == 1
+    assert request["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+@pytest.mark.anyio
+async def test_a_warm_up_reports_whether_the_model_took_it(monkeypatch):
+    monkeypatch.setattr(config, "ASK_URL", "http://model.test")
+    replies = iter([httpx.Response(200, json={}), httpx.Response(503)])
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    monkeypatch.setattr(ask, "_transport", httpx.MockTransport(handler))
+    assert await ask.warm(SNAPSHOT) is True
+    assert await ask.warm(SNAPSHOT) is False
+    assert sent[0]["messages"][0]["content"] == SNAPSHOT.system_prompt
+
+    def refuse(request):
+        raise httpx.ConnectError("no route", request=request)
+
+    monkeypatch.setattr(ask, "_transport", httpx.MockTransport(refuse))
+    assert await ask.warm(SNAPSHOT) is False
+
+
+def test_a_new_prompt_is_warmed_at_once_the_same_one_on_an_interval(monkeypatch):
+    monkeypatch.setattr(config, "ASK_WARM_SECONDS", 300)
+    warmth = ask.Warmth()
+    assert warmth.due((1,), now=0.0)
+    warmth.key, warmth.at = (1,), 0.0
+    assert not warmth.due((1,), now=299.0)
+    assert warmth.due((1,), now=300.0)
+    assert warmth.due((2,), now=1.0)
+
+
+@pytest.mark.anyio
+async def test_keep_warm_retries_a_failed_warm_up_and_skips_a_warm_prompt(
+    monkeypatch,
+):
+    monkeypatch.setattr(config, "ASK_WARM_SECONDS", 300)
+    keys = iter([(1,), (1,), (1,), (2,), (2,)])
+    results = iter([False, True, True])
+    warmed = []
+
+    async def current(db):
+        return ask.Snapshot(key=next(keys), system_prompt="p", sources={})
+
+    async def warm(snap):
+        warmed.append(snap.key)
+        return next(results)
+
+    class Sessions:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    ticks = []
+
+    async def sleep(seconds):
+        ticks.append(seconds)
+        if len(ticks) == 5:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(ask, "snapshot", current)
+    monkeypatch.setattr(ask, "warm", warm)
+    with pytest.raises(asyncio.CancelledError):
+        await ask.keep_warm(cast(Any, Sessions), tick=60.0, sleep=sleep)
+    # Tick 1 fails, tick 2 retries and succeeds, tick 3 has nothing new,
+    # tick 4 brings a new prompt, tick 5 is warm already.
+    assert warmed == [(1,), (1,), (2,)]
+    assert ticks == [60.0] * 5
+
+
+@pytest.mark.anyio
+async def test_keep_warm_survives_a_database_error(monkeypatch):
+    calls = []
+
+    async def broken(db):
+        calls.append(1)
+        raise RuntimeError("database is down")
+
+    class Sessions:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def sleep(seconds):
+        if len(calls) == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(ask, "snapshot", broken)
+    with pytest.raises(asyncio.CancelledError):
+        await ask.keep_warm(cast(Any, Sessions), sleep=sleep)
+    assert len(calls) == 2

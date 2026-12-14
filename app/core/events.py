@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -6,8 +8,10 @@ from loguru import logger
 from prometheus_client import start_http_server
 from redis.asyncio import Redis
 
+from core import config
 from core.config import METRICS_PORT, REDIS_URL
-from db.session import engine
+from db.session import SessionLocal, engine
+from services import ask
 from services.rate_limit import RateLimiter
 
 
@@ -37,6 +41,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.rate_limiter = RateLimiter(redis)
     else:
         logger.warning("REDIS_URL is not set: requests are not rate limited")
+    # Keeps the Ask prompt in vLLM's prefix cache (services/ask.py).
+    warming = None
+    if config.ASK_URL and config.ASK_WARM_SECONDS > 0:
+        warming = asyncio.create_task(ask.keep_warm(SessionLocal))
     try:
         async with AsyncExitStack() as stack:
             # The writing MCP server's (mcp_server/server.py), when it is on:
@@ -46,6 +54,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 await stack.enter_async_context(mcp.session_manager.run())
             yield
     finally:
+        if warming is not None:
+            warming.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await warming
         if redis is not None:
             await redis.aclose()
         # Its pooled connections belong to this event loop; close them here
