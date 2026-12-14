@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import date
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -1250,7 +1251,7 @@ async def test_keep_warm_retries_a_failed_warm_up_and_skips_a_warm_prompt(
     monkeypatch.setattr(ask, "snapshot", current)
     monkeypatch.setattr(ask, "warm", warm)
     with pytest.raises(asyncio.CancelledError):
-        await ask.keep_warm(Sessions, tick=60.0, sleep=sleep)
+        await ask.keep_warm(cast(Any, Sessions), tick=60.0, sleep=sleep)
     # Tick 1 fails, tick 2 retries and succeeds, tick 3 has nothing new,
     # tick 4 brings a new prompt, tick 5 is warm already.
     assert warmed == [(1,), (1,), (2,)]
@@ -1278,5 +1279,5 @@ async def test_keep_warm_survives_a_database_error(monkeypatch):
 
     monkeypatch.setattr(ask, "snapshot", broken)
     with pytest.raises(asyncio.CancelledError):
-        await ask.keep_warm(Sessions, sleep=sleep)
+        await ask.keep_warm(cast(Any, Sessions), sleep=sleep)
     assert len(calls) == 2
